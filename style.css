@@ -27,6 +27,7 @@ main.single p { margin: 0; }
 .big { display: block; width: 100%; padding: 14px 18px; border: 0; border-radius: 16px; background: var(--ink); color: var(--card); font-size: 18px; font-weight: 600; }
 .big.clay { background: var(--accent); color: var(--accent-ink); }
 .big:disabled { opacity: .5; }
+a.plain { text-align: center; }
 .plain { background: none; border: 0; padding: 0; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
 .field { width: 100%; padding: 13px 15px; border: 1.5px solid var(--line); border-radius: 14px; background: var(--card); }
 form.stack, .stack { display: flex; flex-direction: column; gap: 10px; }
