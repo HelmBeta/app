@@ -5,16 +5,41 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="light">
   <title>Helm</title>
-  <meta name="helm-version" content="7099254-1796069602">
-  <link rel="icon" type="image/svg+xml" href="brand/app-icon.svg">
-  <link rel="preload" href="brand/fonts/Fraunces.ttf" as="font" type="font/ttf" crossorigin>
-  <link rel="stylesheet" href="style.css?v=7099254-1796069602">
+  <style>html, body { height: 100%; margin: 0; background: #F4EBDD; }</style>
 </head>
 <body>
-  <main id="app" aria-live="polite"><p class="quiet center">Loading…</p></main>
+  <main id="app" aria-live="polite"></main>
   <div id="toast" role="status" hidden></div>
-  <script src="vendor/supabase.js?v=7099254-1796069602"></script>
-  <script src="config.js?v=7099254-1796069602"></script>
-  <script type="module" src="app.js?v=7099254-1796069602"></script>
+  <script>
+    // The shell of the page. It asks the hub which version of the screens is in use and loads that
+    // version's files from its own folder. Opened from this computer, it loads the files beside it.
+    (async () => {
+      const local = /^(localhost|127\.0\.0\.1)$/.test(location.hostname);
+      const HUB = { url: 'https://olcdpbnvkyatvafhbxqo.supabase.co', key: 'sb_publishable_q7iIGNbSJ--hBdWnb6-Y8g_tMk25yE6' };
+      let v = null;
+      if (!local) {
+        try {
+          const r = await fetch(HUB.url + '/rest/v1/rpc/screens', { method: 'POST', headers: { apikey: HUB.key, 'content-type': 'application/json' }, body: '{}', signal: AbortSignal.timeout(4000) });
+          if (r.ok) v = Number(await r.json()) || null;
+        } catch { /* the hub did not answer in time: use the version last seen */ }
+        if (!v) try { v = Number(localStorage.getItem('helm-screens')) || null; } catch { /* private window */ }
+        if (!v) try { v = Number((await (await fetch('current.txt?' + Date.now())).text()).trim()) || null; } catch { /* nothing published yet */ }
+        try { if (v) localStorage.setItem('helm-screens', String(v)); } catch { /* private window */ }
+      }
+      window.HELM_SCREENS = v;
+      const folder = v ? new URL('v/' + v + '/', location.href).href : new URL('./', location.href).href;
+      window.HELM_FILES = folder;   // where this version's pictures and pages are
+      const add = (tag, props) => new Promise((done, fail) => { const el = Object.assign(document.createElement(tag), props); el.onload = done; el.onerror = () => fail(new Error('could not load ' + (props.src || props.href))); document.head.append(el); });
+      try {
+        await add('link', { rel: 'stylesheet', href: folder + 'style.css' });
+        document.head.append(Object.assign(document.createElement('link'), { rel: 'icon', type: 'image/svg+xml', href: folder + 'brand/app-icon.svg' }));
+        await add('script', { src: folder + 'vendor/supabase.js' });
+        await add('script', { src: folder + 'config.js' });
+        await add('script', { src: folder + 'app.js', type: 'module' });
+      } catch (err) {
+        document.getElementById('app').innerHTML = '<p style="font: 17px Georgia, serif; color: #1F3157; text-align: center; padding: 40px 20px">Helm could not load. Check your connection and try again.</p>';
+      }
+    })();
+  </script>
 </body>
 </html>

@@ -1,6 +1,7 @@
 // Helm's screens: sign in, your teams, and one chat per team with that team's Helm.
 // Joining a team is opening its invite link and signing in. Nothing else.
 const sb = window.supabase.createClient(window.HELM.url, window.HELM.key);
+const FILES = window.HELM_FILES || '';   // this version's folder
 const toastEl = document.getElementById('toast');
 
 const state = {
@@ -65,7 +66,7 @@ const time = (iso) => new Date(iso).toLocaleTimeString([], { hour: 'numeric', mi
 const faces = new Map();
 function avatar(person, size = 22) {
   const style = `width:${size}px;height:${size}px;font-size:${Math.round(size * 0.5)}px`;
-  if (!person) return h('img', { class: 'avatar', src: 'brand/mark.svg', alt: 'Helm', style });
+  if (!person) return h('img', { class: 'avatar', src: FILES + 'brand/mark.svg', alt: 'Helm', style });
   if (person.avatar && faces.get(person.avatar)) return h('img', { class: 'avatar', src: faces.get(person.avatar), alt: person.name, style });
   if (person.avatar && !faces.has(person.avatar)) {
     faces.set(person.avatar, null);
@@ -154,7 +155,15 @@ function signIn() {
 function open(teamId) {
   state.team = teamId; state.unread.delete(teamId);
   if (teamId) store.set('helm-team', teamId);
-  draw(); toBottom(); document.querySelector('.composer textarea')?.focus({ preventScroll: true });
+  draw(); restoreDraft(); toBottom(); document.querySelector('.composer textarea')?.focus({ preventScroll: true });
+}
+// What you had typed for this team is kept as you type, so nothing (not even a new version of the
+// screens arriving) can lose it.
+function restoreDraft() {
+  if (!shell) return;
+  shell.box.value = (state.team && store.get(`helm-draft-${state.team}`)) || '';
+  shell.box.style.height = 'auto'; shell.box.style.height = `${Math.min(shell.box.scrollHeight, 160)}px`;
+  shell.send.disabled = !shell.box.value.trim();
 }
 function send() {
   const box = document.querySelector('.composer textarea');
@@ -165,6 +174,7 @@ function send() {
   const thread = state.threads.get(teamId) || { asks: [], items: [], reactions: [] };
   state.threads.set(teamId, { ...thread, asks: [local, ...thread.asks] });
   box.value = ''; box.style.height = 'auto';
+  store.drop(`helm-draft-${teamId}`);
   if (matchMedia('(pointer: coarse)').matches) box.blur();   // on a phone, put the keyboard away so the answer is not hidden
   draw(); toBottom();
   const drop = () => { const t = state.threads.get(teamId); state.threads.set(teamId, { ...t, asks: t.asks.filter((a) => a.id !== local.id) }); };
@@ -178,7 +188,7 @@ function send() {
 function gate() {
   const inv = state.invite;
   return h('main', { class: 'single' },
-    h('img', { class: 'mark', src: 'brand/mark.svg', alt: '' }),
+    h('img', { class: 'mark', src: FILES + 'brand/mark.svg', alt: '' }),
     inv ? [h('h1', {}, `Join ${inv.team}`), h('p', { class: 'quiet' }, `${inv.invited_by} invited you. Sign in and you are in.`)]
         : [h('h1', {}, 'Helm'), h('p', { class: 'quiet' }, 'One chat for your whole team.')],
     h('button', { class: 'big', onclick: signIn }, 'Continue with Google'),
@@ -188,13 +198,13 @@ function gate() {
       h('input', { class: 'field', name: 'password', type: 'password', placeholder: 'Password', 'aria-label': 'Password', autocomplete: 'current-password' }),
       h('button', { class: 'big clay' }, 'Sign in')) : null,
     h('p', { class: 'quiet small' }, 'Tell Helm what you need. It answers, passes messages and tasks to the right person on your team, and keeps track of who is doing what.'),
-    h('p', { class: 'small' }, h('a', { href: 'privacy.html', style: 'color:inherit' }, 'Privacy')));
+    h('p', { class: 'small' }, h('a', { href: FILES + 'privacy.html', style: 'color:inherit' }, 'Privacy')));
 }
 
 // Signed in, in no team yet: make one by naming it.
 function firstTeam() {
   return h('main', { class: 'single' },
-    h('img', { class: 'mark', src: 'brand/mark.svg', alt: '' }),
+    h('img', { class: 'mark', src: FILES + 'brand/mark.svg', alt: '' }),
     h('h1', {}, `Welcome, ${(state.me?.name || '').split(' ')[0] || 'you'}`),
     state.mayMake ? [h('p', { class: 'quiet' }, 'Make a team by naming it. Then send its link to whoever should be in it.'), newTeamForm(),
         h('p', { class: 'quiet small' }, 'Were you sent a link? Open it and you are in.')]
@@ -267,7 +277,7 @@ function bubble(m, teamId, thread) {
 let shell = null;
 function buildShell() {
   const box = h('textarea', { rows: 1, placeholder: 'Message Helm', 'aria-label': 'Message',
-    oninput: (e) => { e.target.style.height = 'auto'; e.target.style.height = `${Math.min(e.target.scrollHeight, 160)}px`; shell.send.disabled = !e.target.value.trim(); },
+    oninput: (e) => { e.target.style.height = 'auto'; e.target.style.height = `${Math.min(e.target.scrollHeight, 160)}px`; shell.send.disabled = !e.target.value.trim(); if (state.team) (e.target.value ? store.set : store.drop)(`helm-draft-${state.team}`, e.target.value); },
     onkeydown: (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); shell.send.disabled = true; } } });
   const sendBtn = h('button', { class: 'send', 'aria-label': 'Send', title: 'Send', disabled: true, onclick: () => { send(); sendBtn.disabled = true; } }, svg(ICON.up, 20));
   shell = {
@@ -276,7 +286,7 @@ function buildShell() {
   };
   shell.root.append(
     h('aside', { class: 'side' },
-      h('header', {}, h('img', { src: 'brand/mark.svg', alt: '' }), h('strong', {}, 'Helm')),
+      h('header', {}, h('img', { src: FILES + 'brand/mark.svg', alt: '' }), h('strong', {}, 'Helm')),
       shell.teams,
       h('footer', {}, shell.newTeam = h('button', { class: 'plain', onclick: () => { state.sheet = 'new-team'; draw(); } }, 'New team'), shell.me)),
     h('section', { class: 'pane' },
@@ -291,7 +301,7 @@ function draw() {
   if (!state.ready) return;
   if (!state.session) { shell = null; return document.getElementById('app').replaceWith(Object.assign(gate(), { id: 'app' })); }
   if (!state.teams.length) { shell = null; return document.getElementById('app').replaceWith(Object.assign(firstTeam(), { id: 'app' })); }
-  if (!shell) { buildShell(); shell.root.id = 'app'; document.getElementById('app').replaceWith(shell.root); }
+  if (!shell) { buildShell(); shell.root.id = 'app'; document.getElementById('app').replaceWith(shell.root); restoreDraft(); }
   shell.root.classList.toggle('in-team', !!state.team);
   shell.newTeam.hidden = !state.mayMake;
   shell.teams.replaceChildren(...state.teams.map((t) => h('button', { class: 'team', 'aria-current': String(t.id === state.team), onclick: () => open(t.id) },
@@ -303,7 +313,7 @@ function draw() {
   const all = [...thread.asks.map((a) => ({ ...a, mine: true })), ...thread.items].sort((x, y) => new Date(x.created_at) - new Date(y.created_at));
   const at = shell.thread.scrollTop, pinned = shell.thread.scrollHeight - shell.thread.clientHeight - at < 80;
   shell.thread.replaceChildren(...(all.length ? all.map((m) => bubble(m, state.team, thread))
-    : [h('div', { class: 'empty' }, h('img', { src: 'brand/mark.svg', alt: '' }), h('p', {}, team ? `This is ${team.name}'s chat with Helm. What do you need?` : 'Pick a team.'))]));
+    : [h('div', { class: 'empty' }, h('img', { src: FILES + 'brand/mark.svg', alt: '' }), h('p', {}, team ? `This is ${team.name}'s chat with Helm. What do you need?` : 'Pick a team.'))]));
   shell.thread.scrollTop = pinned ? shell.thread.scrollHeight : at;
   shell.over.replaceChildren(...[sheet()].filter(Boolean));
 }
@@ -325,3 +335,17 @@ sb.auth.onAuthStateChange((event, session) => {
   // Hub calls made inside this callback would wait on the sign-in lock, so step out of it first.
   setTimeout(() => enter(session).catch((err) => { toast(err.message, true); state.ready = true; draw(); }), 0);
 });
+
+// ---------------------------------------------------------------- new versions of the screens
+// The screens you are looking at are one numbered version. When a newer one is put in use, this page
+// moves to it, but only at a quiet moment: not while you are typing, sending, or have something open.
+let newer = false;
+const quiet = () => !(shell?.box.value || '').trim() && document.activeElement !== shell?.box && !state.sheet && !state.busy
+  && ![...state.threads.values()].some((t) => t.asks.some((a) => a.local));
+async function watchScreens() {
+  if (!window.HELM_SCREENS) return;
+  if (!newer) { const { data } = await sb.rpc('screens'); newer = !!data && data !== window.HELM_SCREENS; }
+  if (newer && quiet()) { try { localStorage.setItem('helm-screens', ''); } catch { /* private window */ } location.reload(); }
+}
+setInterval(() => watchScreens().catch(() => {}), 15000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) watchScreens().catch(() => {}); });
