@@ -1,0 +1,97 @@
+/* The Helm look: paper, blue and clay, set in Fraunces. Light only. */
+@font-face { font-family: "Fraunces"; src: url("brand/fonts/Fraunces.ttf") format("truetype"); font-weight: 100 900; font-display: swap; }
+:root {
+  --bg: #F4EBDD; --card: #FBF6EE; --ink: #1F3157; --quiet: #6B7691; --line: #E4D8C6; --soft: #EBDFCD;
+  --accent: #D54E34; --accent-ink: #FBF6EE; --bad: #A3301C;
+  font: 17px/1.45 "Fraunces", ui-serif, Georgia, serif;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; }
+body { margin: 0; background: var(--bg); color: var(--ink); }
+button, input, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.quiet { color: var(--quiet); }
+.center { text-align: center; }
+.small { font-size: 14px; }
+
+/* Signing in and joining: one thing in the middle of the page. */
+main.single { min-height: 100%; max-width: 420px; margin: 0 auto; padding: 24px 20px; display: flex; flex-direction: column; justify-content: center; gap: 18px; text-align: center; }
+main.single img.mark { width: 64px; height: 64px; margin: 0 auto; }
+main.single h1 { font-size: 30px; font-weight: 600; margin: 0; letter-spacing: -0.01em; }
+main.single p { margin: 0; }
+.big { display: block; width: 100%; padding: 14px 18px; border: 0; border-radius: 16px; background: var(--ink); color: var(--card); font-size: 18px; font-weight: 600; }
+.big.clay { background: var(--accent); color: var(--accent-ink); }
+.big:disabled { opacity: .5; }
+.plain { background: none; border: 0; padding: 0; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+.field { width: 100%; padding: 13px 15px; border: 1.5px solid var(--line); border-radius: 14px; background: var(--card); }
+form.stack, .stack { display: flex; flex-direction: column; gap: 10px; }
+
+/* Signed in: your teams down the side, the chat beside them. On a phone, one at a time. */
+main.app { height: 100dvh; display: grid; grid-template-columns: 270px 1fr; grid-template-rows: minmax(0, 1fr); }
+.side { border-right: 1.5px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+.side header { padding: 18px 18px 8px; display: flex; align-items: center; gap: 10px; }
+.side header img { width: 28px; height: 28px; }
+.side header strong { font-size: 20px; }
+.teams { flex: 1; overflow-y: auto; padding: 6px 10px; display: flex; flex-direction: column; gap: 2px; }
+.team { display: flex; align-items: center; gap: 10px; width: 100%; padding: 11px 10px; border: 0; border-radius: 12px; background: none; text-align: left; font-size: 17px; }
+.team[aria-current="true"] { background: var(--soft); font-weight: 600; }
+.team .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); margin-left: auto; }
+.side footer { padding: 12px 14px 16px; display: flex; flex-direction: column; gap: 10px; border-top: 1.5px solid var(--line); }
+.me { display: flex; align-items: center; gap: 10px; }
+.me .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.pane > header { padding: 14px 18px; display: flex; align-items: center; gap: 12px; border-bottom: 1.5px solid var(--line); }
+.pane > header h1 { font-size: 20px; margin: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pane > header .back { display: none; font-size: 26px; line-height: 1; text-decoration: none; padding: 0 6px 0 0; }
+.thread { flex: 1; overflow-y: auto; padding: 22px 18px 12px; display: flex; flex-direction: column; gap: 22px; }
+.thread > * { max-width: 760px; width: 100%; margin: 0 auto; }
+.msg { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.msg.mine { align-items: flex-end; }
+.msg .who { display: flex; align-items: center; gap: 7px; font-size: 14px; font-weight: 600; }
+.msg .who .when { font-weight: 400; color: var(--quiet); }
+.msg .text { font-size: 18px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.msg.mine .text { background: rgba(228, 216, 198, .75); border-radius: 20px; padding: 10px 15px; font-size: 17px; max-width: min(86%, 560px); }
+.msg .under { display: flex; align-items: center; gap: 12px; font-size: 14px; color: var(--quiet); }
+.mark { display: inline-flex; align-items: center; gap: 4px; color: var(--ink); }
+.faces { display: inline-flex; }
+.faces .avatar + .avatar { margin-left: -6px; box-shadow: 0 0 0 1.5px var(--bg); }
+.tap { background: none; border: 0; padding: 4px; color: #B5ABA0; line-height: 0; border-radius: 8px; }
+.tap.on { color: var(--ink); }
+.empty { margin: auto; text-align: center; color: var(--quiet); display: flex; flex-direction: column; gap: 10px; align-items: center; }
+.empty img { width: 54px; height: 54px; opacity: .9; }
+.avatar { border-radius: 50%; object-fit: cover; display: inline-grid; place-items: center; color: #fff; font-weight: 600; flex: none; }
+
+.composer { padding: 10px 14px calc(14px + env(safe-area-inset-bottom)); }
+.composer .box { max-width: 760px; margin: 0 auto; display: flex; align-items: flex-end; gap: 10px; background: var(--card); border: 1.5px solid var(--line); border-radius: 24px; padding: 8px 8px 8px 16px; }
+.composer textarea { flex: 1; border: 0; background: none; resize: none; outline: none; font-size: 17px; padding: 8px 0; max-height: 160px; }
+.send { width: 40px; height: 40px; border-radius: 50%; border: 0; background: var(--accent); color: var(--accent-ink); display: grid; place-items: center; flex: none; }
+.send:disabled { opacity: .45; }
+
+/* The sheet for a team's invite link and members. */
+.sheet { position: fixed; inset: 0; background: rgba(31, 49, 87, .28); display: grid; place-items: center; padding: 18px; z-index: 5; }
+.sheet .card { background: var(--card); border-radius: 22px; padding: 22px; width: min(440px, 100%); display: flex; flex-direction: column; gap: 14px; max-height: 90%; overflow-y: auto; }
+.sheet h2 { margin: 0; font-size: 22px; }
+.sheet .row { display: flex; align-items: center; gap: 10px; }
+.sheet .row .name { flex: 1; }
+.linkbox { background: var(--bg); border-radius: 12px; padding: 10px 12px; font-size: 14px; overflow-wrap: anywhere; user-select: all; }
+
+#toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--ink); color: var(--card); padding: 10px 16px; border-radius: 14px; z-index: 9; max-width: 90%; }
+#toast.bad { background: var(--bad); }
+
+@media (max-width: 720px) {
+  main.app { grid-template-columns: minmax(0, 1fr); }
+  main.app.in-team .side, main.app:not(.in-team) .pane { display: none; }
+  .side { border-right: 0; }
+  .pane > header .back { display: inline; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .msg.arrive { animation: arrive 4s ease-out both; border-radius: 10px; }
+  @keyframes arrive { 0% { opacity: 0; background: rgba(213, 78, 52, .18); box-shadow: 0 0 0 10px rgba(213, 78, 52, .18); } 10% { opacity: 1; } 60% { background: rgba(213, 78, 52, .18); box-shadow: 0 0 0 10px rgba(213, 78, 52, .18); } 100% { background: transparent; box-shadow: 0 0 0 10px transparent; } }
+}
+
+/* Inside the phone app the page runs edge to edge, so it keeps clear of the clock and the home bar itself. */
+main.single { padding-top: calc(24px + env(safe-area-inset-top)); padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
+.side header, .pane > header { padding-top: calc(14px + env(safe-area-inset-top)); }
+.side footer { padding-bottom: calc(16px + env(safe-area-inset-bottom)); }
