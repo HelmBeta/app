@@ -90,3 +90,8 @@ main.app { height: 100dvh; display: grid; grid-template-columns: 270px 1fr; grid
   .msg.arrive { animation: arrive 4s ease-out both; border-radius: 10px; }
   @keyframes arrive { 0% { opacity: 0; background: rgba(213, 78, 52, .18); box-shadow: 0 0 0 10px rgba(213, 78, 52, .18); } 10% { opacity: 1; } 60% { background: rgba(213, 78, 52, .18); box-shadow: 0 0 0 10px rgba(213, 78, 52, .18); } 100% { background: transparent; box-shadow: 0 0 0 10px transparent; } }
 }
+
+/* Inside the phone app the page runs edge to edge, so it keeps clear of the clock and the home bar itself. */
+main.single { padding-top: calc(24px + env(safe-area-inset-top)); padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
+.side header, .pane > header { padding-top: calc(14px + env(safe-area-inset-top)); }
+.side footer { padding-bottom: calc(16px + env(safe-area-inset-bottom)); }

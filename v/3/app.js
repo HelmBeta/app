@@ -1,0 +1,353 @@
+// Helm's screens: sign in, your teams, and one chat per team with that team's Helm.
+// Joining a team is opening its invite link and signing in. Nothing else.
+const sb = window.supabase.createClient(window.HELM.url, window.HELM.key);
+const FILES = window.HELM_FILES || '';   // this version's folder
+const toastEl = document.getElementById('toast');
+
+const state = {
+  ready: false, session: null, me: null,
+  teams: [],                 // the teams I am in
+  team: null,                // the id of the one that is open
+  members: new Map(),        // team id -> [{ person, handle, role, name, avatar }]
+  threads: new Map(),        // team id -> { asks, items, reactions }
+  unread: new Set(),         // team ids with something new since they were last open
+  invite: null,              // { token, team, invited_by } while an invite link is being followed
+  sheet: null,               // 'invite' | 'new-team' | null
+  link: null,                // the invite link being shown
+  fresh: new Map(),          // message id -> when it arrived, so it can come in with a flourish
+  busy: false,
+};
+
+// ---------------------------------------------------------------- small helpers
+
+function h(tag, props = {}, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (v == null || v === false) continue;
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'class') el.className = v;
+    else if (k in el && k !== 'list') el[k] = v;
+    else el.setAttribute(k, v);
+  }
+  for (const kid of kids.flat(Infinity)) if (kid != null && kid !== false) el.append(kid);
+  return el;
+}
+const svg = (inner, size = 18) => { const s = h('span', { 'aria-hidden': 'true', style: 'line-height:0;display:inline-grid' }); s.innerHTML = `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${inner}</svg>`; return s; };
+const ICON = {
+  thumb: '<path d="M7 10v11"/><path d="M15 5.9 14 10h5.8a2 2 0 0 1 1.9 2.5l-2.3 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.8a2 2 0 0 0 1.8-1.1L12 2a3.1 3.1 0 0 1 3 3.9Z"/>',
+  sent: '<path d="M21.5 2.5 2.5 10l7.5 3.5 3.5 7.5 8-18.5Z" fill="currentColor"/>',
+  up: '<path d="M12 19V5M5.5 11.5 12 5l6.5 6.5"/>',
+};
+
+let toastTimer;
+function toast(message, bad = false) {
+  toastEl.textContent = message; toastEl.className = bad ? 'bad' : ''; toastEl.hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => { toastEl.hidden = true; }, bad ? 6000 : 2500);
+}
+async function call(promise) {
+  const { data, error } = await promise;
+  if (error) throw new Error(error.message || 'Helm could not do that');
+  return data;
+}
+async function act(fn) {
+  if (state.busy) return;
+  state.busy = true;
+  try { await fn(); } catch (err) { toast(err.message, true); }
+  state.busy = false;
+}
+const store = {   // survives the trip to Google and back; fine if the browser refuses it
+  get: (k) => { try { return sessionStorage.getItem(k) || localStorage.getItem(k); } catch { return null; } },
+  set: (k, v) => { try { sessionStorage.setItem(k, v); localStorage.setItem(k, v); } catch { /* private window */ } },
+  drop: (k) => { try { sessionStorage.removeItem(k); localStorage.removeItem(k); } catch { /* private window */ } },
+};
+const time = (iso) => new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+
+// A person's picture: the one they chose, or a coloured circle with their initial. Helm's is the wheel.
+const faces = new Map();
+function avatar(person, size = 22) {
+  const style = `width:${size}px;height:${size}px;font-size:${Math.round(size * 0.5)}px`;
+  if (!person) return h('img', { class: 'avatar', src: FILES + 'brand/mark.svg', alt: 'Helm', style });
+  if (person.avatar && faces.get(person.avatar)) return h('img', { class: 'avatar', src: faces.get(person.avatar), alt: person.name, style });
+  if (person.avatar && !faces.has(person.avatar)) {
+    faces.set(person.avatar, null);
+    sb.storage.from('attachments').download(person.avatar).then(({ data }) => { if (data) { faces.set(person.avatar, URL.createObjectURL(data)); draw(); } else faces.delete(person.avatar); });
+  }
+  let hue = 0; for (const ch of person.name || '?') hue = (hue * 31 + ch.charCodeAt(0)) % 360;
+  return h('span', { class: 'avatar', style: `${style};background:hsl(${hue} 45% 42%)`, role: 'img', 'aria-label': person.name }, (person.name || '?').slice(0, 1).toUpperCase());
+}
+
+// ---------------------------------------------------------------- loading
+
+const who = (teamId, personId) => (state.members.get(teamId) || []).find((m) => m.person === personId) || null;
+
+async function loadTeams() {
+  const [teams, memberships, people] = await Promise.all([
+    call(sb.from('teams').select('id, name, worker_seen_at').order('created_at')),
+    call(sb.from('memberships').select('team_id, person, handle, role').order('joined_at')),
+    call(sb.from('people').select('id, name, avatar, for_every_team')),
+  ]);
+  const byId = new Map(people.map((p) => [p.id, p]));
+  state.me = byId.get(state.session.user.id) || state.me;
+  state.mayMake = !!(await sb.rpc('may_make_teams')).data;
+  state.teams = teams;
+  state.members = new Map(teams.map((t) => [t.id, memberships.filter((m) => m.team_id === t.id).map((m) => ({ ...m, ...(byId.get(m.person) || { name: 'Someone' }) }))]));
+  if (state.team && !teams.some((t) => t.id === state.team)) state.team = null;
+}
+
+async function loadThread(teamId) {
+  const [asks, items, reactions] = await Promise.all([
+    call(sb.from('asks').select('*').eq('team_id', teamId).order('created_at', { ascending: false }).limit(100)),
+    call(sb.from('items').select('*').eq('team_id', teamId).order('created_at', { ascending: false }).limit(100)),
+    call(sb.from('reactions').select('*').eq('team_id', teamId).order('created_at')),
+  ]);
+  const before = state.threads.get(teamId);
+  if (before) {
+    const had = new Set(before.items.map((i) => i.id));
+    for (const i of items) if (!had.has(i.id)) { state.fresh.set(i.id, Date.now()); if (teamId !== state.team) state.unread.add(teamId); }
+  }
+  const sending = (before?.asks || []).filter((a) => a.local);       // shown at once, until the hub has them
+  state.threads.set(teamId, { asks: [...sending, ...asks], items, reactions });
+}
+
+async function refresh() {
+  if (!state.session) return;
+  await loadTeams();
+  await Promise.all(state.teams.map((t) => loadThread(t.id)));
+  draw();
+}
+
+let channel, timer, queued;
+const soon = () => { clearTimeout(queued); queued = setTimeout(() => refresh().catch(() => {}), 150); };
+function startLive() {
+  stopLive();
+  channel = sb.channel('mine');
+  for (const table of ['items', 'asks', 'reactions', 'memberships']) channel.on('postgres_changes', { event: '*', schema: 'public', table }, soon);
+  channel.subscribe();
+  timer = setInterval(() => refresh().catch(() => {}), 10000);   // covers a dropped connection
+}
+function stopLive() { if (channel) sb.removeChannel(channel); clearInterval(timer); channel = null; }
+
+async function enter(session) {
+  state.session = session;
+  if (!session) { stopLive(); state.ready = true; state.teams = []; state.team = null; return draw(); }
+  await loadTeams();
+  // Following an invite link: signing in is all it takes.
+  const token = store.get('helm-join');
+  if (token) {
+    store.drop('helm-join'); state.invite = null;
+    try { state.team = await call(sb.rpc('join_team', { token })); await loadTeams(); toast(`You are in ${state.teams.find((t) => t.id === state.team)?.name || 'the team'}`); }
+    catch (err) { toast(err.message, true); }
+    history.replaceState(null, '', location.pathname);
+  }
+  if (!state.team) state.team = store.get('helm-team') || null;
+  if (!state.teams.some((t) => t.id === state.team)) state.team = window.matchMedia('(max-width: 720px)').matches ? null : state.teams[0]?.id || null;
+  await Promise.all(state.teams.map((t) => loadThread(t.id)));
+  state.ready = true;
+  startLive();
+  draw(); toBottom();
+}
+
+// ---------------------------------------------------------------- doing things
+
+function signIn() {
+  // Inside the phone app, Google sign-in is done by the app itself and handed back here.
+  if (window.webkit?.messageHandlers?.helm && window.HELM_SHELL) return window.webkit.messageHandlers.helm.postMessage({ ask: 'signin' });
+  return act(async () => { await call(sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.origin + location.pathname } })); });
+}
+function open(teamId) {
+  state.team = teamId; state.unread.delete(teamId);
+  if (teamId) store.set('helm-team', teamId);
+  draw(); restoreDraft(); toBottom(); document.querySelector('.composer textarea')?.focus({ preventScroll: true });
+}
+// What you had typed for this team is kept as you type, so nothing (not even a new version of the
+// screens arriving) can lose it.
+function restoreDraft() {
+  if (!shell) return;
+  shell.box.value = (state.team && store.get(`helm-draft-${state.team}`)) || '';
+  shell.box.style.height = 'auto'; shell.box.style.height = `${Math.min(shell.box.scrollHeight, 160)}px`;
+  shell.send.disabled = !shell.box.value.trim();
+}
+function send() {
+  const box = document.querySelector('.composer textarea');
+  const body = (box?.value || '').trim(), teamId = state.team;
+  if (!body || !teamId) return;
+  // Show it in the chat at once, so sending feels instant. It is swapped for the real one when the hub has it.
+  const local = { id: `local-${crypto.randomUUID()}`, local: true, team_id: teamId, person: state.me.id, text: body, state: 'waiting', created_at: new Date().toISOString() };
+  const thread = state.threads.get(teamId) || { asks: [], items: [], reactions: [] };
+  state.threads.set(teamId, { ...thread, asks: [local, ...thread.asks] });
+  box.value = ''; box.style.height = 'auto';
+  store.drop(`helm-draft-${teamId}`);
+  if (matchMedia('(pointer: coarse)').matches) box.blur();   // on a phone, put the keyboard away so the answer is not hidden
+  draw(); toBottom();
+  const drop = () => { const t = state.threads.get(teamId); state.threads.set(teamId, { ...t, asks: t.asks.filter((a) => a.id !== local.id) }); };
+  call(sb.rpc('ask', { team: teamId, body })).then(async () => { drop(); await loadThread(teamId); draw(); toBottom(); },
+    (err) => { drop(); if (!box.value) box.value = body; draw(); toast(`That did not send. ${err.message}`, true); });
+}
+
+// ---------------------------------------------------------------- screens
+
+// Not signed in. With an invite link: who invited you to what, and one button.
+function gate() {
+  const inv = state.invite;
+  return h('main', { class: 'single' },
+    h('img', { class: 'mark', src: FILES + 'brand/mark.svg', alt: '' }),
+    inv ? [h('h1', {}, `Join ${inv.team}`), h('p', { class: 'quiet' }, `${inv.invited_by} invited you. Sign in and you are in.`)]
+        : [h('h1', {}, 'Helm'), h('p', { class: 'quiet' }, 'One chat for your whole team.')],
+    h('button', { class: 'big', onclick: signIn }, 'Continue with Google'),
+    window.HELM.local ? h('form', { class: 'stack', onsubmit: (e) => { e.preventDefault(); const f = e.target; act(async () => { await call(sb.auth.signInWithPassword({ email: f.email.value.trim(), password: f.password.value })); }); } },
+      h('p', { class: 'quiet small' }, 'Test hub: sign in with a test account'),
+      h('input', { class: 'field', name: 'email', type: 'email', placeholder: 'Email', 'aria-label': 'Email', autocomplete: 'username' }),
+      h('input', { class: 'field', name: 'password', type: 'password', placeholder: 'Password', 'aria-label': 'Password', autocomplete: 'current-password' }),
+      h('button', { class: 'big clay' }, 'Sign in')) : null,
+    h('p', { class: 'quiet small' }, 'Tell Helm what you need. It answers, passes messages and tasks to the right person on your team, and keeps track of who is doing what.'),
+    h('p', { class: 'small' }, h('a', { href: FILES + 'privacy.html', style: 'color:inherit' }, 'Privacy')));
+}
+
+// Signed in, in no team yet: make one by naming it.
+function firstTeam() {
+  return h('main', { class: 'single' },
+    h('img', { class: 'mark', src: FILES + 'brand/mark.svg', alt: '' }),
+    h('h1', {}, `Welcome, ${(state.me?.name || '').split(' ')[0] || 'you'}`),
+    state.mayMake ? [h('p', { class: 'quiet' }, 'Make a team by naming it. Then send its link to whoever should be in it.'), newTeamForm(),
+        h('p', { class: 'quiet small' }, 'Were you sent a link? Open it and you are in.')]
+      : h('p', { class: 'quiet' }, 'You are not in a team yet. Open the invite link you were sent and you are in.'),
+    h('button', { class: 'plain small', onclick: () => sb.auth.signOut() }, 'Sign out'));
+}
+function newTeamForm() {
+  return h('form', { class: 'stack', onsubmit: (e) => { e.preventDefault(); const name = e.target.team.value.trim(); if (!name) return; act(async () => {
+      const id = await call(sb.rpc('create_team', { team_name: name }));
+      state.sheet = null; await refresh(); open(id); showInvite();
+    }); } },
+    h('input', { class: 'field', name: 'team', placeholder: 'Team name', 'aria-label': 'Team name', maxLength: 80, autofocus: true }),
+    h('button', { class: 'big clay' }, 'Make the team'));
+}
+
+async function showInvite() {
+  const role = who(state.team, state.me.id)?.role;
+  state.link = null; state.sheet = 'invite'; draw();
+  if (role !== 'owner') return;
+  try { state.link = `${location.origin}${location.pathname}?join=${await call(sb.rpc('create_invite', { team: state.team }))}`; draw(); }
+  catch (err) { toast(err.message, true); }
+}
+
+function sheet() {
+  if (!state.sheet) return null;
+  const close = () => { state.sheet = null; draw(); };
+  const team = state.teams.find((t) => t.id === state.team);
+  const card = state.sheet === 'new-team'
+    ? [h('h2', {}, 'New team'), newTeamForm(), h('button', { class: 'plain', onclick: close }, 'Cancel')]
+    : [h('h2', {}, team?.name || ''),
+       state.link ? [
+         h('p', { class: 'quiet' }, 'Send this link. Whoever opens it and signs in is in the team.'),
+         h('div', { class: 'linkbox' }, state.link),
+         h('button', { class: 'big clay', onclick: () => (navigator.share ? navigator.share({ title: `Join ${team.name} on Helm`, url: state.link }).catch(() => {}) : navigator.clipboard.writeText(state.link).then(() => toast('Link copied'), () => toast('Could not copy', true))) }, navigator.share ? 'Share the link' : 'Copy the link'),
+         navigator.share ? h('button', { class: 'plain', onclick: () => navigator.clipboard.writeText(state.link).then(() => toast('Link copied'), () => toast('Could not copy', true)) }, 'Copy it instead') : null,
+       ] : who(state.team, state.me.id)?.role === 'owner' ? h('p', { class: 'quiet' }, 'Making the link…') : h('p', { class: 'quiet' }, 'Ask an owner of this team for its invite link.'),
+       h('div', { class: 'stack' }, (state.members.get(state.team) || []).map((m) => h('div', { class: 'row' }, avatar(m, 30), h('span', { class: 'name' }, m.name), m.role === 'owner' ? h('span', { class: 'quiet small', style: 'flex:none' }, 'owner') : null))),
+       h('button', { class: 'plain', onclick: close }, 'Done')];
+  return h('div', { class: 'sheet', onclick: (e) => { if (e.target === e.currentTarget) close(); } }, h('div', { class: 'card', role: 'dialog', 'aria-modal': 'true' }, card));
+}
+
+function bubble(m, teamId, thread) {
+  if (m.mine) {
+    const marks = thread.reactions.filter((r) => r.ask === m.id || r.about_ask === m.id);
+    const sent = marks.filter((r) => r.kind === 'sent').map((r) => who(teamId, r.to_person)).filter(Boolean);
+    const thumbs = [...new Map(marks.filter((r) => r.kind === 'thumbs-up').map((r) => [r.person || 'helm', r.person ? who(teamId, r.person) : null])).values()];
+    const team = state.teams.find((t) => t.id === teamId);
+    const on = team?.worker_seen_at && Date.now() - new Date(team.worker_seen_at).getTime() < 90_000;
+    return h('div', { class: 'msg mine' }, h('div', { class: 'text' }, m.text),
+      sent.length || thumbs.length || m.state !== 'settled' ? h('div', { class: 'under' },
+        sent.length ? h('span', { class: 'mark', role: 'img', 'aria-label': `Sent to ${sent.map((p) => p.name).join(', ')}` }, svg(ICON.sent, 14), h('span', { class: 'faces' }, sent.map((p) => avatar(p, 20)))) : null,
+        thumbs.length ? h('span', { class: 'mark', role: 'img', 'aria-label': `Thumbs up: ${thumbs.map((p) => (p ? p.name : 'Helm')).join(', ')}` }, svg(ICON.thumb, 14), h('span', { class: 'faces' }, thumbs.map((p) => avatar(p, 20)))) : null,
+        m.state !== 'settled' ? h('span', {}, on ? 'Helm is on it…' : 'Waiting for this team\'s Helm…') : null) : null);
+  }
+  const from = m.from_person ? who(teamId, m.from_person) : null;
+  const mine = thread.reactions.some((r) => r.item === m.id && r.person === state.me.id);
+  const age = state.fresh.has(m.id) ? Date.now() - state.fresh.get(m.id) : null;
+  const arriving = age != null && age < 4000;
+  return h('div', { class: `msg${arriving ? ' arrive' : ''}`, style: arriving ? `animation-delay:-${age}ms` : null },
+    h('div', { class: 'who' }, avatar(from, 22), h('span', {}, from ? from.name : 'Helm'), h('span', { class: 'when' }, time(m.created_at))),
+    h('div', { class: 'text' }, m.text),
+    h('div', { class: 'under' }, h('button', { class: `tap${mine ? ' on' : ''}`, disabled: mine, 'aria-pressed': String(mine), 'aria-label': 'Thumbs up', title: 'Thumbs up',
+      onclick: () => act(async () => { thread.reactions.push({ item: m.id, person: state.me.id, kind: 'thumbs-up' }); draw(); await call(sb.rpc('react', { item_id: m.id })); }) }, svg(ICON.thumb, 18))));
+}
+
+// ---------------------------------------------------------------- drawing
+// The signed-in screen is built once and then only its parts are redrawn, so the box you are typing
+// in is never replaced under your hands.
+
+let shell = null;
+function buildShell() {
+  const box = h('textarea', { rows: 1, placeholder: 'Message Helm', 'aria-label': 'Message',
+    oninput: (e) => { e.target.style.height = 'auto'; e.target.style.height = `${Math.min(e.target.scrollHeight, 160)}px`; shell.send.disabled = !e.target.value.trim(); if (state.team) (e.target.value ? store.set : store.drop)(`helm-draft-${state.team}`, e.target.value); },
+    onkeydown: (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); shell.send.disabled = true; } } });
+  const sendBtn = h('button', { class: 'send', 'aria-label': 'Send', title: 'Send', disabled: true, onclick: () => { send(); sendBtn.disabled = true; } }, svg(ICON.up, 20));
+  shell = {
+    root: h('main', { class: 'app' }), teams: h('nav', { class: 'teams', 'aria-label': 'Your teams' }), me: h('div', { class: 'me' }),
+    title: h('h1', {}), thread: h('section', { class: 'thread', id: 'thread' }), send: sendBtn, box, over: h('div', {}),
+  };
+  shell.root.append(
+    h('aside', { class: 'side' },
+      h('header', {}, h('img', { src: FILES + 'brand/mark.svg', alt: '' }), h('strong', {}, 'Helm')),
+      shell.teams,
+      h('footer', {}, shell.newTeam = h('button', { class: 'plain', onclick: () => { state.sheet = 'new-team'; draw(); } }, 'New team'), shell.me)),
+    h('section', { class: 'pane' },
+      h('header', {}, h('button', { class: 'plain back', 'aria-label': 'Back to your teams', onclick: () => open(null) }, '‹'), shell.title,
+        h('button', { class: 'plain', onclick: showInvite }, 'Invite')),
+      shell.thread,
+      h('div', { class: 'composer' }, h('div', { class: 'box' }, box, sendBtn))),
+    shell.over);
+}
+
+function draw() {
+  if (!state.ready) return;
+  if (!state.session) { shell = null; return document.getElementById('app').replaceWith(Object.assign(gate(), { id: 'app' })); }
+  if (!state.teams.length) { shell = null; return document.getElementById('app').replaceWith(Object.assign(firstTeam(), { id: 'app' })); }
+  if (!shell) { buildShell(); shell.root.id = 'app'; document.getElementById('app').replaceWith(shell.root); restoreDraft(); }
+  shell.root.classList.toggle('in-team', !!state.team);
+  shell.newTeam.hidden = !state.mayMake;
+  shell.teams.replaceChildren(...state.teams.map((t) => h('button', { class: 'team', 'aria-current': String(t.id === state.team), onclick: () => open(t.id) },
+    h('span', {}, t.name), state.unread.has(t.id) ? h('span', { class: 'dot', role: 'img', 'aria-label': 'new messages' }) : null)));
+  shell.me.replaceChildren(avatar(state.me, 30), h('span', { class: 'name' }, state.me?.name || ''), h('button', { class: 'plain small', onclick: () => sb.auth.signOut() }, 'Sign out'));
+  const team = state.teams.find((t) => t.id === state.team);
+  shell.title.textContent = team?.name || '';
+  const thread = state.threads.get(state.team) || { asks: [], items: [], reactions: [] };
+  const all = [...thread.asks.map((a) => ({ ...a, mine: true })), ...thread.items].sort((x, y) => new Date(x.created_at) - new Date(y.created_at));
+  const at = shell.thread.scrollTop, pinned = shell.thread.scrollHeight - shell.thread.clientHeight - at < 80;
+  shell.thread.replaceChildren(...(all.length ? all.map((m) => bubble(m, state.team, thread))
+    : [h('div', { class: 'empty' }, h('img', { src: FILES + 'brand/mark.svg', alt: '' }), h('p', {}, team ? `This is ${team.name}'s chat with Helm. What do you need?` : 'Pick a team.'))]));
+  shell.thread.scrollTop = pinned ? shell.thread.scrollHeight : at;
+  shell.over.replaceChildren(...[sheet()].filter(Boolean));
+}
+function toBottom() { const t = document.getElementById('thread'); if (t) t.scrollTop = t.scrollHeight; }
+
+// ---------------------------------------------------------------- start
+
+const joining = new URLSearchParams(location.search).get('join');
+if (joining) {
+  store.set('helm-join', joining);
+  sb.rpc('invite_info', { token: joining }).then(({ data, error }) => {
+    if (error) { store.drop('helm-join'); toast(error.message, true); history.replaceState(null, '', location.pathname); }
+    else if (!state.session) { state.invite = { token: joining, ...data }; draw(); }
+  });
+}
+sb.auth.onAuthStateChange((event, session) => {
+  if (event === 'TOKEN_REFRESHED') return;
+  if (event !== 'INITIAL_SESSION' && !!session === !!state.session && session?.user?.id === state.session?.user?.id) return;
+  // Hub calls made inside this callback would wait on the sign-in lock, so step out of it first.
+  setTimeout(() => enter(session).catch((err) => { toast(err.message, true); state.ready = true; draw(); }), 0);
+});
+
+// ---------------------------------------------------------------- new versions of the screens
+// The screens you are looking at are one numbered version. When a newer one is put in use, this page
+// moves to it, but only at a quiet moment: not while you are typing, sending, or have something open.
+let newer = false;
+const quiet = () => !(shell?.box.value || '').trim() && document.activeElement !== shell?.box && !state.sheet && !state.busy
+  && ![...state.threads.values()].some((t) => t.asks.some((a) => a.local));
+async function watchScreens() {
+  if (!window.HELM_SCREENS) return;
+  if (!newer) { const { data } = await sb.rpc('screens'); newer = !!data && data !== window.HELM_SCREENS; }
+  if (newer && quiet()) { try { localStorage.setItem('helm-screens', ''); } catch { /* private window */ } location.reload(); }
+}
+setInterval(() => watchScreens().catch(() => {}), 15000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) watchScreens().catch(() => {}); });
