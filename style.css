@@ -93,6 +93,16 @@ main.app.no-composer .composer { display: none; }
 .send { width: 40px; height: 40px; border-radius: 50%; border: 0; background: var(--accent); color: var(--accent-ink); display: grid; place-items: center; flex: none; }
 .send:disabled { opacity: .45; }
 
+.composer .attach { color: var(--quiet); align-self: flex-end; padding: 10px 4px 10px 0; margin-left: -6px; }
+.attached { max-width: 760px; margin: 0 auto 8px; display: flex; flex-wrap: wrap; gap: 8px; }
+.chip { display: inline-flex; align-items: center; gap: 8px; max-width: 260px; padding: 6px 10px; background: var(--card); border: 1.5px solid var(--line); border-radius: 12px; font-size: 15px; }
+.chip .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chip img { width: 28px; height: 28px; border-radius: 6px; object-fit: cover; }
+.files { display: flex; flex-wrap: wrap; gap: 8px; max-width: min(86%, 560px); }
+.msg.mine .files { justify-content: flex-end; }
+.files .pic { max-width: 260px; max-height: 260px; border-radius: 14px; border: 1.5px solid var(--line); cursor: pointer; }
+main.app.dropping .pane { outline: 2.5px dashed var(--accent); outline-offset: -10px; border-radius: 18px; }
+
 /* The sheet for a team's invite link and members. */
 .sheet { position: fixed; inset: 0; background: rgba(31, 49, 87, .28); display: grid; place-items: center; padding: 18px; z-index: 5; }
 .sheet .card { background: var(--card); border-radius: 22px; padding: 22px; width: min(440px, 100%); display: flex; flex-direction: column; gap: 14px; max-height: 90%; overflow-y: auto; }
