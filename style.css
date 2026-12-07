@@ -100,6 +100,9 @@ main.app.no-composer .composer { display: none; }
 .chip img { width: 28px; height: 28px; border-radius: 6px; object-fit: cover; }
 .files { display: flex; flex-wrap: wrap; gap: 8px; max-width: min(86%, 560px); }
 .msg.mine .files { justify-content: flex-end; }
+.msg .text a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.msg .text a:hover { color: var(--accent); }
+.files video.pic { cursor: default; background: #000; max-width: min(100%, 320px); }
 .files .pic { max-width: 260px; max-height: 260px; border-radius: 14px; border: 1.5px solid var(--line); cursor: pointer; }
 main.app.dropping .pane { outline: 2.5px dashed var(--accent); outline-offset: -10px; border-radius: 18px; }
 
